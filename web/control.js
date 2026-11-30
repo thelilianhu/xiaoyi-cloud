@@ -46,7 +46,7 @@ function render(){
  $('inbox-count').textContent='待路由 '+snapshot.triggers.filter(t=>t.status==='queued').length+' 条 · 正在路由 '+snapshot.triggers.filter(t=>t.status==='routing').length+' 条';
  $('monitor-status').textContent=snapshot.monitor.alerts.length?'发现 '+snapshot.monitor.alerts.length+' 项异常，请查看任务与路由记录。':'当前未发现规则覆盖的异常';
  $('triggers').replaceChildren(...snapshot.triggers.slice(0,20).map(t=>{const row=el('article',null,'decision');row.append(el('span',t.status==='routing'?'路由中':labels[t.status]||t.status,'kind'),el('p',t.message),t.runId?button('追溯',()=>showRun(t.runId)):el('small',time(t.createdAt)));return row;}));
- if(!snapshot.triggers.length)$('triggers').append(el('p','暂无事件。从中控入口提交的需求会先记录在这里。','empty'));
+ if(!snapshot.triggers.length)$('triggers').append(el('p','暂无事件。从后台入口提交的需求会先记录在这里。','empty'));
  const s=snapshot;$('router-active').textContent=s.router.active;$('task-running').textContent=s.counts.running;$('task-queued').textContent=s.counts.queued;$('attention').textContent=s.counts.failed+s.router.waiting;$('task-done').textContent=s.counts.succeeded;
  $('capacity').textContent=`全局执行位 ${s.scheduler.occupied} / ${s.scheduler.concurrency}`;$('average').textContent='成功 Router 平均 '+seconds(s.router.averageMs);$('router-model').textContent=s.model||'模型未配置';$('load').textContent=s.scheduler.closed?'调度已停止':`${s.scheduler.occupied}/${s.scheduler.concurrency} 执行位`;
  renderConversation();renderFlow();renderTaskNodes();
