@@ -51,7 +51,7 @@ export function toolRegistry(queue) {
     case 'get_weather': return getWeather(weatherPlace(args,location),{signal});
     case 'web_search': return webSearch(args.query,{signal});
     case 'list_tasks': return {tasks:queue.list(sessionId).slice(-30).map(compact)};
-    case 'get_task': {const task = ownTask(args.taskId); return {...compact(task), result:task.result?.slice(0,16000) ?? null};}
+    case 'get_task': {const task = ownTask(args.taskId); return {...compact(task), input:task.input, result:task.result?.slice(0,16000) ?? null};}
     case 'create_research_task':
     case 'create_phone_task':
     case 'create_text_task': {
