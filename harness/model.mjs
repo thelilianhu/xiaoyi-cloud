@@ -13,7 +13,7 @@ export function createModel({base, key, model, dispatcher, timeoutMs = 180000, t
   try { response = await fetch(base.replace(/\/$/, '') + '/chat/completions', {
    dispatcher, method:'POST', signal:AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
    headers:{'Content-Type':'application/json', Authorization:`Bearer ${key}`},
-   body:JSON.stringify({model, messages, stream:Boolean(onText), max_tokens:1600,
+   body:JSON.stringify({model, messages, stream:Boolean(onText), max_tokens:4096,
     ...(thinking ? {thinking:{type:thinking}} : {}),
     ...(reasoningEffort ? {reasoning_effort:reasoningEffort} : {}),
     ...(tools?.length ? {tools, tool_choice:'auto', ...(!deepseek?{parallel_tool_calls:false}:{})} : {})})
