@@ -37,6 +37,17 @@ After a successful task registration, acknowledge it in natural, concise Chinese
 只有 queued、running、paused、waiting_input 中的任务可补充或修改并保持同一 Task。已完成（succeeded）、失败（failed）和已取消（cancelled）均为结束状态：保留原记录和结果，新的执行需求必须创建新 Task，不得 update、retry 或复用旧 Task；即使主题相同，或用户要求基于旧结果再做一版，也应读取旧结果作为参考后新建。对结束任务只查状态或结果时直接回答，不创建任务。历史对话中的旧规则不能覆盖本规则。任务完成状态统一称为“已完成”，不称“已交付”。
 找不到旧任务时：若用户本轮已经明确要求产出，并且当前需求可独立执行，应立即 create_text_task 新建并说明已新建，不追问“要我重新建吗”。例如“帮我深度调研下 personal AI”必须创建“Personal AI 调研”任务，不能因为历史中提到的 AI 调研不存在就停下。需要必需信息的新增任务则用 ask_user 的 input/name 先登记等待补充。
 禁止无依据的新建、取消或修改。用户只询问能力时回答即可。`;
+// Bind a short topic answer to the immediately preceding task clarification.
+// Questions, explicit new assignments and ambiguous references still go through Router.
+export function topicReplyTarget(previous,tasks,message) {
+ if(previous?.status!=='waiting_input')return null;
+ const asked=previous.events?.findLast(e=>e.type==='tool_result'&&e.name==='ask_user'&&e.result?.task)?.result.task;
+ const task=tasks.find(t=>t.id===asked?.id&&t.status==='waiting_input');
+ const text=message.trim();
+ if(!task||!/(主题|题目|做什么|什么内容)/.test(task.pendingQuestion||''))return null;
+ if(!text||text.length>80||/[？?]|天气|几点|你好|谢谢|取消|暂停|停止|不要|不用|另(?:外|一个)|新(?:建|任务)|先不|换个话题|帮我|给我|查一下|买|订|搜索|^(?:为什么|怎么|如何|能不能|请问|那个|第二个)/.test(text))return null;
+ return task;
+}
 const publicRun = run => structuredClone(run);
 export class Harness {
  constructor({file, model, registry, maxSteps = 8, maxToolCalls = 16, timeoutMs = 180000, fastAcknowledgements = true}) {
@@ -118,6 +129,26 @@ export class Harness {
    }
    const previous=Object.values(this.store.data.runs).filter(r=>r.sessionId===run.sessionId&&r.id!==id).at(-1);
    const taskContext=this.registry.context?.(run.sessionId)||[];
+   const replyTarget=topicReplyTarget(previous,taskContext,run.input);
+   if(replyTarget){
+    const context={sessionId:run.sessionId,runId:id,signal,location:run.location};
+    const read={id:'read-clarification-task',type:'function',function:{name:'get_task',arguments:JSON.stringify({taskId:replyTarget.id})}};
+    this.event(id,'tool_started',{name:'get_task',callId:read.id,input:{taskId:replyTarget.id}});
+    const loaded=await this.registry.execute(read,context);
+    this.event(id,'tool_result',{name:'get_task',callId:read.id,result:loaded});
+    const task=loaded;
+    if(!task||task.status!=='waiting_input')throw new TaskError(409,'原任务状态已变化，请重试。');
+    const topic=run.input.trim().replace(/^(?:主题是|主题为|做关于|关于)/,'').replace(/[。！!]$/,'');
+    const name=/ppt|演示|幻灯/i.test(task.name+' '+task.input)?topic.replace(/PPT$/i,'')+'PPT':task.name;
+    const args={taskId:task.id,action:'update',version:task.version,name:name.slice(0,60),input:task.input+'\n用户回答「'+task.pendingQuestion+'」：'+run.input+'\n以本次明确主题替换此前未确认的主题假设，继续原任务。'};
+    const call={id:'answer-task-clarification',type:'function',function:{name:'control_task',arguments:JSON.stringify(args)}};
+    this.event(id,'tool_started',{name:'control_task',callId:call.id,input:args});
+    const result=await this.registry.execute(call,context);
+    signal.throwIfAborted();
+    this.event(id,'tool_result',{name:'control_task',callId:call.id,result});
+    if(result.error||!result.task)throw new Error('clarification_update_failed');
+    this.finish(id,'completed',taskAcknowledgement('control_task',result.task,'update'));return;
+   }
    const shoppingPending=taskContext.filter(t=>t.status==='waiting_input'&&t.input===shoppingPrompt);
    if(shoppingPending.length===1&&run.input.startsWith('关于「'+shoppingPending[0].name+'」的补充：选择')&&shoppingOptions.every(o=>run.input.includes(o))){
     const task=shoppingPending[0],args={taskId:task.id,action:'update',version:task.version,name:task.name,input:task.input+'\n用户已核对：'+shoppingOptions.join('、')};
