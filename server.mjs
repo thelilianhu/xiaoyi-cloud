@@ -146,6 +146,27 @@ const server = http.createServer(async (req, res) => {
    send(200,{ok:true});
   }catch{send(400,{error:'无效输入状态'});}return;
  }
+ if(req.method==='GET'&&new URL(req.url,'http://localhost').pathname==='/control/reply-stream'){
+  const params=new URL(req.url,'http://localhost').searchParams;
+  const id=params.get('id'),scope=params.get('sessionId');
+  const item=inbox.items.find(t=>t.id===id&&t.sessionId===scope);
+  if(!item){send(404,{error:'对话不存在。'});return;}
+  res.writeHead(200,{'Content-Type':'application/x-ndjson; charset=utf-8','Cache-Control':'no-store','X-Accel-Buffering':'no'});res.flushHeaders();
+  let previous='',timer;
+  const emit=()=>{
+   if(res.destroyed)return;
+   const current=inbox.items.find(t=>t.id===id&&t.sessionId===scope);
+   if(!current){res.end();return;}
+   const run=current.runId?harness.store.data.runs[current.runId]:null;
+   const value={id:current.id,input:current.message,createdAt:current.createdAt,status:run?.status||current.status,reply:run?.output||harness.partials.get(current.runId)||'',error:run?.error||current.error||null};
+   const encoded=JSON.stringify(value);
+   if(encoded!==previous){previous=encoded;if(!res.write(encoded+'\n'))return;}
+   if(!['queued','routing','running'].includes(value.status))res.end();
+  };
+  timer=setInterval(emit,100);
+  const deadline=setTimeout(()=>res.end(),185000);
+  res.on('close',()=>{clearInterval(timer);clearTimeout(deadline);});emit();return;
+ }
  if(req.method==='GET'&&new URL(req.url,'http://localhost').pathname==='/control/state'){try{const scope=new URL(req.url,'http://localhost').searchParams.get('sessionId')||undefined;const state=controlSnapshot(harness,tasks,scope,process.env.MODEL_NAME,inbox);state.inputActive=[...inputPresence].some(([session,expires])=>expires>Date.now()&&(!scope||session===scope));send(200,state);}catch{send(500,{error:'中控状态暂时不可用。'});}return;}
  if(req.method==='POST'&&req.url==='/control/session/clear'){
   try{let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>4096){send(413,{error:'请求过大'});return;}}
