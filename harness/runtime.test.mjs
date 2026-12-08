@@ -172,8 +172,27 @@ test('shopping shortcut does not promise work after registration fails',async t=
  const result=await done(harness,harness.submit(input('帮我去淘宝买牛奶，付款前确认品牌、价格和规格')).id);
  assert.equal(queue.list('s1').length,0);
  assert.equal(result.status,'failed');
- assert.match(result.error,/没能确认/);
+ assert.match(result.error,/任务还没启动/);
  assert.equal(result.output,null);
+});
+test('explicit WeChat send uses the registered simulation and does not claim a real send',async t=>{
+ const {harness,queue}=setup(t,async()=>{throw Error('explicit WeChat dispatch should not need a model')});
+ queue.execute=()=>new Promise(()=>{});
+ const message='帮我去微信发个消息给测试联系人说明天开会';
+ const result=await done(harness,harness.submit(input(message)).id);
+ const tasks=queue.list('s1');
+ assert.equal(tasks.length,1);
+ assert.equal(tasks[0].input,message);
+ assert.equal(tasks[0].kind,'phone_simulation');
+ assert.match(tasks[0].simulationPlan,/核对收件人与内容/);
+ assert.match(result.output,/演示已开始|演示已排队/);
+ assert.doesNotMatch(result.output,/消息已发送|已经发给/);
+});
+test('WeChat how-to remains an answer, not a dispatch',async t=>{
+ const {harness,queue}=setup(t,async()=>say('打开微信，选择联系人，再输入消息。'));
+ const result=await done(harness,harness.submit(input('怎么在微信发送消息？')).id);
+ assert.equal(result.status,'completed');
+ assert.equal(queue.list('s1').length,0);
 });
 test('conversation still streams before generation finishes',async t=>{
  let respond;

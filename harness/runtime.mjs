@@ -8,10 +8,19 @@ import {Store} from './store.mjs';
 import {TaskError} from '../tasks.mjs';
 const active = new Set(['queued','running']);
 const taskMutations = new Set(['create_text_task','create_research_task','create_phone_task','control_task']);
-const unconfirmedTask = '没能确认这项任务已登记或更新，暂时不能开始处理。';
+const unconfirmedTask = '后台没有返回成功记录，任务还没启动。请在任务列表确认状态后再试。';
+const taskNotCreated = '这次没有创建任务，还没开始执行。你可以重新发送这条委托。';
+
+function wechatMessageAssignment(input) {
+ const text=input.trim();
+ const command=/^(?:(?:请|麻烦|能不能|可以)\s*)?(?:(?:帮|替|给)我\s*)?(?:去|到|在|用|打开)?\s*微信.{0,16}?(?:发送.{0,8}?(?:消息|信息)|发.{0,4}?(?:消息|信息)|给.{1,14}?发|回复.{0,8}?(?:消息|对话))/.exec(text);
+ if(!command || /不要|不用|别|取消|是否|怎么|如何/.test(command[0]))return false;
+ return !/^[\s，。！？?!]*$/.test(text.slice(command[0].length));
+}
 
 function needsTaskReceipt(input) {
  const text=input.trim();
+ if(/^(?:(?:请问|想问|我想知道)\s*)?(?:怎么|如何|怎样)/.test(text))return false;
  const appAssignment=/(?:去|在|用|打开|进入).{0,8}(?:小红书|淘宝|京东|拼多多|美团|微信|支付宝|饿了么|App|APP|应用).{0,24}(?:查|搜|找|买|订|发|整理|筛选|操作)/.test(text)
   && !/(?:不要|不用|别).{0,8}(?:去|打开|进入)|(?:怎么|如何|能不能|是否).{0,12}(?:去|用|打开|进入)/.test(text);
  if(appAssignment)return true;
@@ -136,6 +145,25 @@ export class Harness {
   try {
    this.event(id,'started',{}, {status:'running'});
    const run = this.get(id);
+   if(wechatMessageAssignment(run.input)){
+    const args={
+     name:'发送微信消息',
+     input:run.input,
+     plan:'打开微信\n查找指定联系人或群聊\n进入对应对话\n准备消息内容\n核对收件人与内容'
+    };
+    const call={id:'wechat-message-demo',type:'function',function:{name:'create_phone_task',arguments:JSON.stringify(args)}};
+    const context={sessionId:run.sessionId,runId:id,signal,location:run.location};
+    this.event(id,'tool_started',{name:call.function.name,callId:call.id,input:args});
+    const result=await this.registry.execute(call,context);
+    signal.throwIfAborted();
+    this.event(id,'tool_result',{name:call.function.name,callId:call.id,result});
+    const task=confirmedTask(result,this.registry,run.sessionId);
+    if(!task){this.finish(id,'failed',null,unconfirmedTask);return;}
+    const receipt=task.status==='running'?'微信发消息的演示已开始。'
+     :task.status==='queued'?'微信发消息的演示已排队。'
+     :taskAcknowledgement(call.function.name,task);
+    this.finish(id,'completed',receipt);return;
+   }
    if(run.input===shoppingPrompt){
     const args={name:'淘宝买牛奶',input:shoppingPrompt};
     const call={id:'preset-shopping-task',type:'function',function:{name:'create_phone_task',arguments:JSON.stringify(args)}};
@@ -243,7 +271,10 @@ export class Harness {
      const claimsSubmission=claimsTaskStart(answer.content);
      const capabilityLimit=/能力尚未接入|不支持(?:联网|发送|操作|文件)|没有(?:联网|外部工具)能力/.test(answer.content);
      if(!recorded&&(claimsSubmission||(receiptRequired&&!capabilityLimit))){
-      if(receiptRepair){this.finish(id,'failed',null,unconfirmedTask);return;}
+      if(receiptRepair){
+       this.finish(id,'failed',null,sawTaskMutation?unconfirmedTask:taskNotCreated);
+       return;
+      }
       receiptRepair=true;this.event(id,'submission_check',{reason:'missing_task_receipt'});
       this.partials.set(id,'');
       messages.push({role:'assistant',content:answer.content},{role:'system',content:'本轮没有成功登记或更新任务。请用匹配的工具执行明确的后台委托，或用 ask_user 补全关键信息。对于普通问答、简单写作或不支持的请求，直接交付内容或说明限制。工具确认前不要承诺已登记、正在准备或已开始。'});
