@@ -144,6 +144,51 @@ test('repeated false submission cannot finish successfully',async t=>{
  const run=await done(harness,harness.submit(input('帮我做行业分析')).id);
  assert.equal(run.status,'failed');assert.equal(queue.list('s1').length,0);
 });
+test('unconfirmed promises never stream and a queued task is not called started',async t=>{
+ let respond;
+ const {harness,queue}=setup(t,({onText})=>{
+  onText('好的，我已');
+  onText('经开始准备了。');
+  return new Promise(resolve=>{respond=resolve;});
+ });
+ queue.concurrency=1;
+ queue.execute=()=>new Promise(()=>{});
+ queue.create({input:'占用执行器',sessionId:'other',requestId:'busy'});
+ await tick();
+ const run=harness.submit(input('帮我做行业分析'));
+ await tick();
+ assert.equal(harness.get(run.id).partial,'');
+ assert.equal(queue.list('s1').length,0);
+ respond(tool(call('create_text_task',{input:'整理行业分析材料'})));
+ const result=await done(harness,run.id);
+ assert.equal(queue.list('s1')[0].status,'queued');
+ assert.match(result.output,/已排队/);
+ assert.doesNotMatch(result.output,/已经开始/);
+});
+test('shopping shortcut does not promise work after registration fails',async t=>{
+ const {harness,queue}=setup(t,async()=>{throw Error('must not use model')},{
+  registry:{execute:()=>({error:'任务入队失败'})}
+ });
+ const result=await done(harness,harness.submit(input('帮我去淘宝买牛奶，付款前确认品牌、价格和规格')).id);
+ assert.equal(queue.list('s1').length,0);
+ assert.equal(result.status,'failed');
+ assert.match(result.error,/没能确认/);
+ assert.equal(result.output,null);
+});
+test('conversation still streams before generation finishes',async t=>{
+ let respond;
+ const {harness,queue}=setup(t,({onText})=>{
+  onText('# 森林里的故事\n');
+  onText('清晨，雾从树梢落下。');
+  return new Promise(resolve=>{respond=resolve;});
+ });
+ const run=harness.submit(input('给我讲一个故事'));
+ await tick();
+ assert.match(harness.get(run.id).partial,/雾从树梢落下/);
+ respond(say('# 森林里的故事\n清晨，雾从树梢落下。'));
+ assert.equal((await done(harness,run.id)).status,'completed');
+ assert.equal(queue.list('s1').length,0);
+});
 test('task clarification survives unrelated conversation and updates the original task',async t=>{
  let taskId;let step=0;
  const {harness,queue}=setup(t,async({messages})=>{
@@ -184,4 +229,44 @@ test('app how-to question stays conversational without creating a task',async t=
  const {harness,queue}=setup(t,async()=>say('可以在小红书搜索长沙攻略。'));
  const run=await done(harness,harness.submit(input('如何去小红书查长沙攻略？')).id);
  assert.equal(run.status,'completed');assert.equal(queue.list('s1').length,0);
+});
+
+test('travel preset registers research before asking for preferences',async t=>{
+ const {harness,queue}=setup(t,async()=>{throw Error('preset should register directly')});
+ const run=await done(harness,harness.submit(input('帮我规划珠海两天旅行攻略，先搜索景点和交通，再让我确认旅行偏好')).id);
+ assert.equal(run.status,'completed');assert.equal(queue.list('s1').length,1);
+ const task=queue.list('s1')[0];assert.equal(task.kind,'research');assert.match(task.input,/再让我确认旅行偏好/);
+ assert.ok(run.events.some(e=>e.type==='tool_started'&&e.name==='create_research_task'));
+ assert.ok(!run.events.some(e=>e.type==='tool_started'&&e.name==='ask_user'));
+});
+test('travel accidentally requested as text still uses travel research',t=>{
+ const {queue}=setup(t,async()=>say('ok'));
+ const result=toolRegistry(queue).execute(call('create_text_task',{name:'珠海两天行程',input:'规划珠海两天旅行攻略'}),{sessionId:'s1',runId:'r'});
+ assert.equal(result.task.kind,'research');
+});
+test('shopping confirmation updates the original task without another model task',async t=>{
+ const {harness,queue}=setup(t,async()=>{throw Error('confirmation should be deterministic')});
+ const task=queue.create({input:'帮我去淘宝买牛奶，付款前确认品牌、价格和规格',name:'淘宝买牛奶',kind:'phone_simulation',sessionId:'s1',requestId:'shopping'});
+ queue.ask(task.id,'付款前请确认','ask-shopping',['品牌无误','规格无误','数量无误','价格无误']);
+ const result=await done(harness,harness.submit(input('关于「淘宝买牛奶」的补充：选择品牌无误、规格无误、数量无误、价格无误，请继续原任务。')).id);
+ assert.equal(result.status,'completed');assert.equal(queue.list('s1').length,1);assert.equal(queue.list('s1')[0].id,task.id);assert.match(queue.get(task.id).questions[0].answer,/价格无误/);
+});
+
+test('PPT topic answer resumes the original waiting task without another creation',async t=>{
+ let calls=0;
+ const {harness,queue}=setup(t,async()=>{
+  calls++;
+  return tool(call('ask_user',{question:'这份 PPT 你想做什么主题？',name:'制作PPT',input:'制作PPT，主题待补充'}));
+ });
+ const first=await done(harness,harness.submit(input('帮我做个PPT')).id);
+ assert.equal(first.status,'waiting_input');
+ const original=queue.list('s1')[0];
+ const second=await done(harness,harness.submit(input('AR行业趋势发展','r2')).id);
+ assert.equal(second.status,'completed');
+ assert.equal(queue.list('s1').length,1);
+ assert.equal(queue.list('s1')[0].id,original.id);
+ assert.match(queue.get(original.id).input,/AR行业趋势发展/);
+ assert.equal(queue.get(original.id).name,'AR行业趋势发展PPT');
+ assert.equal(queue.get(original.id).pendingQuestion,null);
+ assert.equal(calls,1);
 });

@@ -3,7 +3,7 @@ function nextAction(tool, task) {
  const text=String(task.name||'')+' '+String(task.input||'');
  const app=text.match(/淘宝|京东|拼多多|小红书|美团|饿了么/)?.[0];
  const item=text.match(/牛奶|酸奶|咖啡|面包|水果|零食|鸡蛋|耳机|手机|运动鞋/)?.[0];
- if(/买|购买|下单|购物/.test(text))return `帮你${app?'去'+app:''}找${item?'款合适的'+item:'找合适的商品'}`;
+ if(/买|购买|下单|购物/.test(text))return `帮你${app?'去'+app:''}找${item?'款合适的'+item:'合适的商品'}`;
  if(tool==='create_research_task')return '先查查相关资料，把有用的信息整理出来';
  if(/视频|短片|动画/.test(text))return '先理清视频的脚本和分镜';
  if(/ppt|幻灯|演示文稿/i.test(text))return '先搭好这份 PPT 的内容框架';
@@ -20,12 +20,13 @@ export function taskAcknowledgement(tool, task, action, recent=[]) {
  if(task.status==='cancelled')return `好，“${name}”已经停下了。`;
  if(task.status==='paused')return `好，“${name}”先暂停。`;
  if(task.status==='waiting_input')return `“${name}”还需要你补充一点信息，才能继续。`;
- if(task.status==='succeeded')return `“${name}”已经做好了，结果放在对话里。`;
+ if(task.status==='succeeded')return `“${name}”已经做好了，可以在任务详情里查看结果。`;
+ if(!['queued','running'].includes(task.status))return `暂时没能确认“${name}”的执行状态。`;
  const next=nextAction(tool,task);
- const options=tool==='control_task'
-  ?action==='update'?[`收到，“${name}”我按你刚才的要求调整。`,`明白，我会把新要求补进“${name}”里。`,`那“${name}”就按这个方向改。`,`“${name}”的要求更新了，我接着处理。`]
-   :[`好，“${name}”我接着处理。`,`“${name}”交给我继续。`,`收到，我继续处理“${name}”。`]
-  :[`好的，我${next}。`,`没问题，我${next}。`,`交给我吧，我${next}。`,`好呀，我${next}。`,`明白，我${next}。`];
+ const change=action==='update'?'的要求已更新，':'';
+ const state=task.status==='queued'?'已排队，正在等候执行':'已经开始处理';
+ const detail=tool==='control_task'?'':task.status==='queued'?`轮到后我会${next}。`:`我会${next}。`;
+ const options=['好的','收到','没问题','好呀','明白'].map(opening=>`${opening}，“${name}”${change}${state}。${detail}`);
  // Prefer the least recently used sentence opening, independent of task names.
  const shape=s=>String(s).replace(/“[^”]*”/g,'“任务”').split(/[，。]/)[0];
  const history=recent.map(shape);
